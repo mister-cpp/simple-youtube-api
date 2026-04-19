@@ -54,6 +54,7 @@ type VideoData struct {
 	} `json:"adaptiveFormats"`
 }
 
+// fetchVideoData fetches video data from the Invidious API.
 func fetchVideoData(videoId string, host string) (*VideoData, error) {
 	apiURL := fmt.Sprintf("https://%s/api/v1/videos/%s", host, videoId)
 
@@ -82,6 +83,7 @@ func GetVideoInfo(videoId string, host string) (*VideoData, error) {
 	return fetchVideoData(videoId, host)
 }
 
+// DownloadAndConvert downloads the audio from a YouTube video, converts it to MP3 using ffmpeg, and returns the file as an attachment.
 func DownloadAndConvert(videoId string, host string) (string, string, error) {
 	data, err := fetchVideoData(videoId, host)
 
