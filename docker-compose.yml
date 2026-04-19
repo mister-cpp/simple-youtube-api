@@ -1,0 +1,9 @@
+services:
+  api:
+    build: .
+    ports:
+      - "8082:8082"
+    environment:
+      - INVIDIOUS_HOST=inv.thepixora.com
+      - PORT=8082
+    restart: unless-stopped
