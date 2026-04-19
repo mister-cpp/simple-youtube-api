@@ -6,7 +6,7 @@ Developed and used by me for a self-hosted music player.
 
 ## Features
 
-- Download audio streams from YouTube without direct interaction with Google servers. Ensuring we don't need to care about PO tokens or saving cookies
+- Download audio streams from YouTube and YouTube music without direct interaction with Google servers. Ensuring we don't need to care about PO tokens or saving cookies
 - Automatic conversion to MP3 using `ffmpeg`.
 - Configurable Invidious instance support.
 
