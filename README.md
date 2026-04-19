@@ -30,16 +30,86 @@ make up
 
 The API will be available at `http://localhost:8082`.
 
-### Usage
+## API Endpoints
 
-To download a video or song as MP3, use the `/download` endpoint with a YouTube video ID:
+### `GET /download`
 
+Downloads the audio from a YouTube video, converts it to MP3, using ffmpeg.
+
+| Parameter | Required | Description |
+|-----------|----------|-------------|
+| `id`      | Yes      | YouTube video ID |
+
+**Response:** `audio/mpeg` attachment
+
+---
+
+### `GET /info`
+
+Returns video metadata from the Invidious API as JSON.
+
+| Parameter | Required | Description |
+|-----------|----------|-------------|
+| `id`      | Yes      | YouTube video ID |
+
+**Response:** `application/json`
+
+<details>
+<summary>Example response</summary>
+
+```json
+{
+  "videoId": "dQw4w9WgXcQ",
+  "title": "Rick Astley - Never Gonna Give You Up (Official Video) (4K Remaster)",
+  "author": "Rick Astley",
+  "authorId": "UCuAXFkgsw1L7xaCfnd5JJOw",
+  "authorUrl": "/channel/UCuAXFkgsw1L7xaCfnd5JJOw",
+  "authorVerified": true,
+  "description": "The official video for “Never Gonna Give You Up”...", 
+  "published": 1256342400,
+  "publishedText": "16 years ago",
+  "viewCount": 1764037580,
+  "likeCount": 18948217,
+  "genre": "Music",
+  "lengthSeconds": 214,
+  "keywords": [
+    "..."
+  ],
+  "videoThumbnails": [
+    "..."
+  ],
+  "adaptiveFormats": [
+    "..."
+  ]
+}
 ```
-GET http://localhost:8082/download?id=VIDEO_ID
-```
 
-Example:
-`http://localhost:8082/download?id=dQw4w9WgXcQ`
+</details>
+
+---
+
+### `GET /thumbnail`
+
+Returns the highest-quality thumbnail for a video as a JPEG image. Optionally center-crops and resizes it to the specified dimensions.
+
+| Parameter | Required | Description |
+|-----------|----------|-------------|
+| `id`      | Yes      | YouTube video ID |
+| `w`       | No       | Target width |
+| `h`       | No       | Target height |
+
+**Response:** `image/jpeg`
+
+---
+
+### Error Responses
+
+All endpoints return plain-text errors with appropriate HTTP status codes:
+
+| Status | Meaning |
+|--------|---------|
+| `400`  | Missing or invalid query parameters |
+| `500`  | Internal error (Invidious unavailable, ffmpeg failure, etc.) |
 
 ## Invidious Instances
 
@@ -57,3 +127,7 @@ Public instances are provided for free by volunteers. Excessive use can lead to 
 1. Use your own self-hosted Invidious instance.
 2. Rotate between different public instances.
 3. Support the maintainers of the instances you use.
+
+## Disclaimer
+
+This tool is provided **as-is** for personal and educational use only. I am **not responsible or liable** for how you choose to use it. Downloading copyrighted content without the permission of the rights holder may violate copyright laws in your jurisdiction. By using this software, you agree that any legal consequences arising from its misuse — including but not limited to piracy, copyright infringement, or violation of TOS — are **fully your responsibility**. Use it at your own risk.
