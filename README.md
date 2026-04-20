@@ -39,8 +39,11 @@ Downloads the audio from a YouTube video, converts it to MP3, using ffmpeg.
 | Parameter | Required | Description |
 |-----------|----------|-------------|
 | `id`      | Yes      | YouTube video ID |
+| `lang`    | No       | Preferred audio language code (e.g., `ru`, `en`). |
 
 **Response:** `audio/mpeg` attachment
+
+**Note on Audio Selection:** Service automatically prioritizes "Original" audio. If a `lang` is specified, it will try to find that specific language, if no such track is present, the endpoint will return an error.
 
 ---
 
@@ -110,6 +113,19 @@ All endpoints return plain-text errors with appropriate HTTP status codes:
 |--------|---------|
 | `400`  | Missing or invalid query parameters |
 | `500`  | Internal error (Invidious unavailable, ffmpeg failure, etc.) |
+
+
+## Configuration
+
+The service is configured via environment variables (set in `docker-compose.yml`):
+
+| Variable | Description | Default |
+|----------|-------------|---------|
+| `INVIDIOUS_HOST` | Hostname of the Invidious instance. | Required |
+| `PORT` | The port the service will listen on. | Required |
+| `NUM_WORKERS` | Global pool for concurrent download threads. Range: 1-32. | Required |
+
+Setting `NUM_WORKERS` to a higher value significantly improves download speed, however it increases strain and connection count, which may lead to a block by the API. If the speed matters i recommend you to read the Self-Hosting section 
 
 ## Invidious Instances
 

@@ -6,4 +6,5 @@ services:
     environment:
       - INVIDIOUS_HOST=inv.thepixora.com
       - PORT=8082
+      - NUM_WORKERS=6
     restart: unless-stopped

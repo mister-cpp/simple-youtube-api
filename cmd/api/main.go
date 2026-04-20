@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"simple-youtube-api/internal/youtube"
+	"strconv"
 	"time"
 )
 
@@ -23,6 +24,15 @@ func main() {
 	if port == "" {
 		log.Fatalf("Missing PORT")
 	}
+
+	numWorkersStr := os.Getenv("NUM_WORKERS")
+	numWorkers, _ := strconv.Atoi(numWorkersStr)
+
+	if numWorkers <= 0 || numWorkers > 32 {
+		log.Fatalf("Invalid pool count (it can only be from 1 to 32)")
+	}
+
+	youtube.InitWorkerPool(numWorkers)
 
 	http.HandleFunc("/download", handleDownload(invidiousHost))
 	http.HandleFunc("/info", handleInfo(invidiousHost))
@@ -52,14 +62,16 @@ func handleDownload(invidiousHost string) http.HandlerFunc {
 			return
 		}
 
-		log.Printf("processing download for video ID: %s", videoId)
+		lang := r.URL.Query().Get("lang")
 
-		mp3Path, title, err := youtube.DownloadAndConvert(videoId, invidiousHost)
+		log.Printf("processing download for video ID: %s (lang: %s)", videoId, lang)
+
+		mp3Path, title, err := youtube.DownloadAndConvert(videoId, invidiousHost, lang)
 
 		if err != nil {
 			log.Printf("error: %v", err)
 
-			http.Error(w, "internal error", http.StatusInternalServerError)
+			http.Error(w, fmt.Sprintf("internal error: %v", err), http.StatusInternalServerError)
 
 			return
 		}

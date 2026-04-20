@@ -2,6 +2,7 @@ package youtube
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"image"
@@ -14,16 +15,14 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
 var httpClient = &http.Client{
 	Timeout: 2 * time.Minute,
-}
-
-var downloadClient = &http.Client{
-	Timeout: 5 * time.Minute,
 }
 
 type VideoData struct {
@@ -48,9 +47,15 @@ type VideoData struct {
 		Height  int    `json:"height"`
 	} `json:"videoThumbnails"`
 	AdaptiveFormats []struct {
-		URL     string `json:"url"`
-		Type    string `json:"type"`
-		Bitrate string `json:"bitrate"`
+		URL        string `json:"url"`
+		Type       string `json:"type"`
+		Bitrate    string `json:"bitrate"`
+		Xtags      string `json:"xtags"`
+		AudioTrack *struct {
+			Id             string `json:"id"`
+			Name           string `json:"name"`
+			AudioIsDefault bool   `json:"audioIsDefault"`
+		} `json:"audioTrack,omitempty"`
 	} `json:"adaptiveFormats"`
 }
 
@@ -83,25 +88,97 @@ func GetVideoInfo(videoId string, host string) (*VideoData, error) {
 	return fetchVideoData(videoId, host)
 }
 
+func parseAudioURL(u string, xtags string) (string, bool) {
+	lang := ""
+	isOriginal := false
+
+	if xtags != "" {
+		parts := strings.Split(xtags, ":")
+
+		for _, p := range parts {
+			if strings.HasPrefix(p, "lang=") {
+				lang = strings.TrimPrefix(p, "lang=")
+			}
+
+			if p == "acont=original" {
+				isOriginal = true
+			}
+		}
+	}
+
+	if lang == "" {
+		rawURL, err := url.Parse(u)
+
+		if err == nil {
+			xt := rawURL.Query().Get("xtags")
+
+			if xt != "" {
+				parts := strings.Split(xt, ":")
+
+				for _, p := range parts {
+					if strings.HasPrefix(p, "lang=") {
+						lang = strings.TrimPrefix(p, "lang=")
+					}
+
+					if p == "acont=original" {
+						isOriginal = true
+					}
+				}
+			}
+		}
+	}
+
+	if lang == "" && xtags == "" && !strings.Contains(u, "xtags=") {
+		isOriginal = true
+	}
+
+	return lang, isOriginal
+}
+
 // DownloadAndConvert downloads the audio from a YouTube video, converts it to MP3 using ffmpeg, and returns the file as an attachment.
-func DownloadAndConvert(videoId string, host string) (string, string, error) {
+func DownloadAndConvert(videoId string, host string, preferredLang string) (string, string, error) {
 	data, err := fetchVideoData(videoId, host)
 
 	if err != nil {
 		return "", "", err
 	}
 
-	var audioStreams []struct {
-		URL     string
-		Bitrate string
+	type audioStream struct {
+		URL        string
+		Lang       string
+		Type       string
+		Bitrate    int
+		IsOriginal bool
 	}
 
+	var audioStreams []audioStream
+
 	for _, s := range data.AdaptiveFormats {
-		if strings.HasPrefix(s.Type, "audio/webm") {
-			audioStreams = append(audioStreams, struct {
-				URL     string
-				Bitrate string
-			}{s.URL, s.Bitrate})
+		if strings.HasPrefix(s.Type, "audio/") {
+			lang, isOrig := parseAudioURL(s.URL, s.Xtags)
+
+			if s.AudioTrack != nil {
+				if s.AudioTrack.Id != "" {
+					lang = s.AudioTrack.Id
+				}
+				if s.AudioTrack.AudioIsDefault {
+					isOrig = true
+				}
+			}
+
+			bitrate, err := strconv.Atoi(s.Bitrate)
+
+			if err != nil {
+				continue
+			}
+
+			audioStreams = append(audioStreams, audioStream{
+				URL:        s.URL,
+				Bitrate:    bitrate,
+				Lang:       lang,
+				Type:       s.Type,
+				IsOriginal: isOrig,
+			})
 		}
 	}
 
@@ -109,18 +186,60 @@ func DownloadAndConvert(videoId string, host string) (string, string, error) {
 		return "", "", fmt.Errorf("no audio streams found")
 	}
 
+	var selectedStream *audioStream
+
+	if preferredLang != "" {
+		for _, s := range audioStreams {
+			if strings.EqualFold(s.Lang, preferredLang) || strings.HasPrefix(strings.ToLower(s.Lang), strings.ToLower(preferredLang)) {
+				if selectedStream == nil || s.Bitrate > selectedStream.Bitrate {
+					selectedStream = &s
+				}
+			}
+		}
+
+		if selectedStream == nil {
+			return "", "", fmt.Errorf("no audio stream for the language")
+		}
+	}
+
 	sort.Slice(audioStreams, func(i, j int) bool {
-		return len(audioStreams[i].Bitrate) > len(audioStreams[j].Bitrate) ||
-			(len(audioStreams[i].Bitrate) == len(audioStreams[j].Bitrate) && audioStreams[i].Bitrate > audioStreams[j].Bitrate)
+		return audioStreams[i].Bitrate > audioStreams[j].Bitrate
 	})
 
-	rawURL, err := url.Parse(audioStreams[0].URL)
+	if selectedStream == nil {
+		for i := range audioStreams {
+			if audioStreams[i].IsOriginal {
+				selectedStream = &audioStreams[i]
+
+				break
+			}
+		}
+	}
+
+	if selectedStream == nil {
+		selectedStream = &audioStreams[0]
+	}
+
+	ext := ".webm"
+
+	if strings.Contains(selectedStream.Type, "mp4") || strings.Contains(selectedStream.Type, "m4a") {
+		ext = ".m4a"
+	}
+
+	rawURL, err := url.Parse(selectedStream.URL)
 
 	if err != nil {
 		return "", "", fmt.Errorf("failed to parse stream url: %v", err)
 	}
 
 	query := rawURL.Query()
+
+	var contentLength int64
+
+	if clenStr := query.Get("clen"); clenStr != "" {
+		fmt.Sscanf(clenStr, "%d", &contentLength)
+	}
+
 	query.Set("host", rawURL.Host)
 	query.Set("cpn", "")
 
@@ -135,7 +254,7 @@ func DownloadAndConvert(videoId string, host string) (string, string, error) {
 
 	os.MkdirAll(tempDir, 0755)
 
-	tempWebm := filepath.Join(tempDir, fmt.Sprintf("%s.webm", videoId))
+	tempWebm := filepath.Join(tempDir, fmt.Sprintf("%s%s", videoId, ext))
 	tempMp3 := filepath.Join(tempDir, fmt.Sprintf("%s.mp3", videoId))
 
 	out, err := os.Create(tempWebm)
@@ -146,31 +265,87 @@ func DownloadAndConvert(videoId string, host string) (string, string, error) {
 
 	defer out.Close()
 
-	req, _ := http.NewRequest("GET", proxiedURL.String(), nil)
-	req.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:149.0) Gecko/20100101 Firefox/149.0")
-	req.Header.Set("Referer", fmt.Sprintf("https://%s/watch?v=%s", host, videoId))
+	if contentLength > 512*1024 {
+		chunkSize := contentLength / int64(workersCount)
 
-	downloadResp, err := downloadClient.Do(req)
+		var wg sync.WaitGroup
 
-	if err != nil {
-		return "", "", fmt.Errorf("failed to download stream: %v", err)
-	}
+		ctx, cancel := context.WithCancel(context.Background())
 
-	defer downloadResp.Body.Close()
+		defer cancel()
 
-	if downloadResp.StatusCode != http.StatusOK {
-		return "", "", fmt.Errorf("download returned status %d", downloadResp.StatusCode)
-	}
+		errCh := make(chan error, workersCount)
 
-	_, err = io.Copy(out, downloadResp.Body)
+		for i := 0; i < workersCount; i++ {
+			start := int64(i) * chunkSize
+			end := start + chunkSize - 1
 
-	if err != nil {
-		return "", "", fmt.Errorf("failed to save stream: %v", err)
+			if i == workersCount-1 {
+				end = contentLength - 1
+			}
+
+			wg.Add(1)
+
+			taskChan <- downloadTask{
+				ctx:     ctx,
+				url:     proxiedURL.String(),
+				videoId: videoId,
+				host:    host,
+				start:   start,
+				end:     end,
+				out:     out,
+				errCh:   errCh,
+				wg:      &wg,
+				cancel:  cancel,
+			}
+		}
+
+		wg.Wait()
+
+		close(errCh)
+
+		if len(errCh) > 0 {
+			out.Close()
+
+			os.Remove(tempWebm)
+
+			return "", "", <-errCh
+		}
+
+	} else {
+		req, _ := http.NewRequest("GET", proxiedURL.String(), nil)
+
+		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+		req.Header.Set("Referer", fmt.Sprintf("https://%s/watch?v=%s", host, videoId))
+
+		downloadResp, err := downloadClient.Do(req)
+
+		if err != nil {
+			return "", "", fmt.Errorf("failed to download stream: %v", err)
+		}
+
+		defer downloadResp.Body.Close()
+
+		if downloadResp.StatusCode != http.StatusOK {
+			return "", "", fmt.Errorf("download returned status %d", downloadResp.StatusCode)
+		}
+
+		_, err = io.Copy(out, downloadResp.Body)
+
+		if err != nil {
+			return "", "", fmt.Errorf("failed to save stream: %v", err)
+		}
 	}
 
 	out.Close()
 
-	cmd := exec.Command("ffmpeg", "-y", "-i", tempWebm, "-vn", "-ab", "192k", "-ar", "44100", "-f", "mp3", tempMp3)
+	if info, err := os.Stat(tempWebm); err != nil || info.Size() == 0 {
+		os.Remove(tempWebm)
+
+		return "", "", fmt.Errorf("downloaded file is empty or missing")
+	}
+
+	cmd := exec.Command("ffmpeg", "-y", "-i", tempWebm, "-vn", "-ab", "192k", "-ar", "44100", "-threads", "0", "-f", "mp3", tempMp3)
 
 	if output, err := cmd.CombinedOutput(); err != nil {
 		os.Remove(tempWebm)
